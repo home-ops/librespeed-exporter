@@ -1,5 +1,7 @@
 ---
 # yamllint disable rule:line-length
+# Renovate writes version comments after one space, and yamllint wants two.
+# yamllint disable rule:comments
 name: Release
 
 "on":
