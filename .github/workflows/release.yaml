@@ -42,7 +42,14 @@ jobs:
         if: github.event_name == 'push'
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: printf '%s\n' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+        run: |
+          set -eu
+          printf '%s\n' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+          version=$(awk -F= '/^ARG VERSION=/ {print $2; exit}' Dockerfile)
+          if [ "$RELEASE_TAG" != "v$version" ]; then
+            printf 'Tag %s does not match ARG VERSION=%s in Dockerfile\n' "$RELEASE_TAG" "$version" >&2
+            exit 1
+          fi
 
       - name: Check formatting
         run: test -z "$(gofmt -l cmd internal)"
@@ -527,16 +534,34 @@ jobs:
             | sha256sum | awk '{print "sha256:" $1}')
           test "$tag_digest" = "$DIGEST"
 
-      - name: Create or update release assets
+      - name: Publish version tags
+        if: github.event_name == 'push'
+        env:
+          IMAGE: ${{ env.IMAGE_NAME }}
+          DIGEST: ${{ needs.image-publish.outputs.digest }}
+          VERSION: ${{ needs.image-publish.outputs.version }}
+        run: |
+          set -eu
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            existing=$(docker buildx imagetools inspect --raw "$IMAGE:$VERSION" \
+              | sha256sum | awk '{print "sha256:" $1}')
+            if [ "$existing" != "$DIGEST" ]; then
+              printf 'Refusing to overwrite released version: %s:%s\n' "$IMAGE" "$VERSION" >&2
+              exit 1
+            fi
+          fi
+          docker buildx imagetools create --prefer-index=false \
+            --tag "$IMAGE:$VERSION" --tag "$IMAGE:${VERSION%.*}" "$IMAGE@$DIGEST"
+
+      - name: Create or update release
         id: release-assets
         env:
           IMAGE: ${{ env.IMAGE_NAME }}
           DIGEST: ${{ needs.image-publish.outputs.digest }}
           IMAGE_TAG: ${{ needs.image-publish.outputs.immutable-tag }}
           VERSION: ${{ needs.image-publish.outputs.version }}
-          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || needs.image-publish.outputs.immutable-tag }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || 'daily' }}
           CLI_VERSION: ${{ needs.source-scan.outputs.cli-version }}
-          BUILD_TIMESTAMP: ${{ needs.image-publish.outputs.timestamp }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eu
@@ -544,67 +569,30 @@ jobs:
           tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
             -cf - LICENSES/GO-MODULES | gzip -n > go-module-licenses.tar.gz
           test -s go-module-licenses.tar.gz
-          notices=(LICENSE LICENSES/GPL-3.0.txt LICENSES/librespeed-cli-LGPL-3.0.txt go-module-licenses.tar.gz THIRD_PARTY.md)
           assets=(
-            "${notices[@]}"
+            LICENSE
+            LICENSES/GPL-3.0.txt
+            LICENSES/librespeed-cli-LGPL-3.0.txt
+            go-module-licenses.tar.gz
+            THIRD_PARTY.md
             image-artifacts/sbom.spdx.json
             source-artifacts/trivy-source.json
             image-artifacts/trivy-image.json
             "source-artifacts/$archive"
             "source-artifacts/$archive.sha256"
           )
-          notes="Immutable image: $IMAGE:$IMAGE_TAG; digest: $IMAGE@$DIGEST; source: $GITHUB_SHA; build timestamp UTC: $BUILD_TIMESTAMP; Trivy image report SHA-256: ${{ needs.image-scan.outputs.report-sha }}"
-          publish_release() {
-            release_tag=$1
-            release_assets=("${notices[@]}")
-            if [ "$release_tag" = "$RELEASE_TAG" ]; then
-              release_assets=("${assets[@]}")
-            fi
-            if [ "$release_tag" = "$IMAGE_TAG" ] && [ "$GITHUB_EVENT_NAME" = push ] && [ "$RELEASE_TAG" = "$IMAGE_TAG" ]; then
-              gh release create "$release_tag" --verify-tag \
-                --target "$GITHUB_SHA" \
-                --title "LibreSpeed Exporter $VERSION ($IMAGE_TAG)" \
-                --notes "$notes" \
-                "${release_assets[@]}"
-            elif gh release view "$release_tag" >/dev/null 2>&1; then
-              gh release upload "$release_tag" --clobber "${release_assets[@]}"
-              gh release edit "$release_tag" \
-                --title "LibreSpeed Exporter $VERSION ($IMAGE_TAG)" \
-                --notes "$notes"
-            else
-              gh release create "$release_tag" \
-                --target "$GITHUB_SHA" \
-                --title "LibreSpeed Exporter $VERSION ($IMAGE_TAG)" \
-                --notes "$notes" \
-                "${release_assets[@]}"
-            fi
-          }
-          publish_release "$IMAGE_TAG"
-          if [ "$RELEASE_TAG" != "$IMAGE_TAG" ]; then
-            publish_release "$RELEASE_TAG"
-          fi
+          bash scripts/publish-release.sh "${assets[@]}"
           release_json=$(gh release view "$RELEASE_TAG" --json url,assets)
-          release_url=$(printf '%s' "$release_json" | jq -r '.url')
-          test -n "$release_url" && test "$release_url" != null
-          image_assets=$(gh release view "$IMAGE_TAG" --json assets | jq -c '[.assets[].name]')
-          release_assets=$(printf '%s' "$release_json" | jq -c '[.assets[].name]')
-          python3 - "$IMAGE_TAG" "$RELEASE_TAG" "$CLI_VERSION" \
-            "$image_assets" "$release_assets" <<'PY'
+          printf '%s' "$release_json" | jq -c '[.assets[].name]' > release-assets.json
+          python3 - "$CLI_VERSION" <<'PY'
           import json
           import sys
           from scripts.release_assets import validate_assets
 
-          image_tag, release_tag, cli_version, image_names, release_names = sys.argv[1:]
-          if not validate_assets(
-              image_tag,
-              release_tag,
-              json.loads(image_names),
-              json.loads(release_names),
-              cli_version,
-          ):
-              raise SystemExit("release asset set incomplete for event/tag pair")
+          with open("release-assets.json", encoding="utf-8") as names:
+              if not validate_assets(json.load(names), sys.argv[1]):
+                  raise SystemExit("release asset set incomplete")
           PY
-          printf 'release-url=%s\n' "$release_url" >> "$GITHUB_OUTPUT"
 
       - name: Compare candidate metadata and promote latest only when newer
         id: promote
@@ -639,14 +627,12 @@ jobs:
           TAG: ${{ needs.image-publish.outputs.immutable-tag }}
           VERSION: ${{ needs.image-publish.outputs.version }}
           TIMESTAMP: ${{ needs.image-publish.outputs.timestamp }}
-          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || needs.image-publish.outputs.immutable-tag }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || 'daily' }}
           CLI_VERSION: ${{ needs.source-scan.outputs.cli-version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           release_json=$(gh release view "$RELEASE_TAG" --json assets,url)
           release_url=$(printf '%s' "$release_json" | jq -r '.url')
-          build_release_json=$(gh release view "$TAG" --json assets,url)
-          build_release_url=$(printf '%s' "$build_release_json" | jq -r '.url')
           {
             printf '## Verified image release\n\n'
             printf -- '- Immutable image: `%s:%s`\n' "$IMAGE" "$TAG"
@@ -656,15 +642,8 @@ jobs:
             printf -- '- Source revision: `%s`\n' "$GITHUB_SHA"
             printf -- '- Build timestamp (UTC): `%s`\n' "$TIMESTAMP"
             printf -- '- GitHub release: %s\n' "$release_url"
-            if [ "$RELEASE_TAG" != "$TAG" ]; then
-              printf -- '- Immutable build release: %s\n' "$build_release_url"
-            fi
             printf -- '- Assets:\n'
             printf '%s' "$release_json" | jq -r '.assets[] | "  - [\(.name)](\(.browserDownloadUrl))"'
-            if [ "$RELEASE_TAG" != "$TAG" ]; then
-              printf -- '- Immutable build assets:\n'
-              printf '%s' "$build_release_json" | jq -r '.assets[] | "  - [\(.name)](\(.browserDownloadUrl))"'
-            fi
             printf -- '- Workflow artifact: `release-source-artifacts-%s` (CLI source archive and source scan)\n' "$GITHUB_RUN_ID"
             printf -- '- Workflow artifact: `release-image-artifacts-%s` (SBOM and image scan)\n' "$GITHUB_RUN_ID"
           } >> "$GITHUB_STEP_SUMMARY"
