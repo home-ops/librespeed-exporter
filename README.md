@@ -234,6 +234,12 @@ cycle.
 10-second timeout against private cluster DNS target. Scraping does not trigger
 a test and can finish during a test.
 
+![LibreSpeed Operations dashboard: summary row and current results per server](docs/images/dashboard-overview.jpg)
+
+![LibreSpeed Operations dashboard: throughput, latency and attempt history](docs/images/dashboard-history.jpg)
+
+*Both screenshots show made-up sample data.*
+
 Import [`grafana/librespeed-dashboard.json`](grafana/librespeed-dashboard.json)
 in Grafana, choose Prometheus datasource, and select server IDs. The top row is a
 selected-window summary. It shows configured versus tested server coverage,

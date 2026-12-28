@@ -278,10 +278,10 @@ if panels[11].get("fieldConfig", {}).get("defaults", {}).get("custom", {}).get("
 for panel_id in (5, 9, 12, 13):
     panel = panels[panel_id]
     defaults = panel.get("fieldConfig", {}).get("defaults", {})
-    if defaults.get("color", {}).get("mode") != "continuous-BlPu":
-        raise SystemExit(f"Dashboard panel {panel_id} must use continuous-BlPu")
-if panels[5].get("fieldConfig", {}).get("defaults", {}).get("custom", {}).get("gradientMode") != "scheme":
-    raise SystemExit("Throughput history must use scheme gradient mode")
+    if defaults.get("color", {}).get("mode") != "palette-classic":
+        raise SystemExit(f"Dashboard panel {panel_id} must give each series its own color")
+if panels[5].get("fieldConfig", {}).get("defaults", {}).get("custom", {}).get("gradientMode") != "opacity":
+    raise SystemExit("Throughput history must use opacity gradient mode so each line keeps its color")
 readme = re.sub(r"\s+", " ", (root / "README.md").read_text().lower())
 for phrase in ("estimates", "range-edge extrapolation", "rounding", "successful tests only", "counter rollout", "two samples", "first scrape"):
     if phrase not in readme:
