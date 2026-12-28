@@ -62,14 +62,17 @@ jobs:
         run: |
           set -eu
           test "$(git -C librespeed-cli-source rev-parse HEAD)" = "$CLI_COMMIT"
-          git -C librespeed-cli-source archive --format=tar "$CLI_COMMIT" \
-            | gzip -n > "$RUNNER_TEMP/librespeed-cli-source.tar.gz"
-          digest=$(sha256sum "$RUNNER_TEMP/librespeed-cli-source.tar.gz" \
-            | awk '{print $1}')
-          printf '%s  %s\n' "$digest" \
-            "$RUNNER_TEMP/librespeed-cli-source.tar.gz" \
-            > "$RUNNER_TEMP/librespeed-cli-source.tar.gz.sha256"
-          sha256sum --check "$RUNNER_TEMP/librespeed-cli-source.tar.gz.sha256"
+          expected=$(awk -F'`' \
+            '/^- Uncompressed source archive SHA-256:/ {print $2; exit}' \
+            THIRD_PARTY.md)
+          printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{64}$'
+          actual=$(git -C librespeed-cli-source archive --format=tar \
+            "$CLI_COMMIT" | sha256sum | awk '{print $1}')
+          if [ "$actual" != "$expected" ]; then
+            printf 'Update the source archive SHA-256 in THIRD_PARTY.md\n' >&2
+            printf 'Expected: %s\nActual:   %s\n' "$expected" "$actual" >&2
+            exit 1
+          fi
 
       - name: Set up Go
         # v5
