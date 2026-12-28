@@ -192,8 +192,8 @@ jobs:
             > "release-artifacts/librespeed-cli-${CLI_VERSION}-source.tar.gz.sha256"
           (cd release-artifacts && sha256sum --check \
             "librespeed-cli-${CLI_VERSION}-source.tar.gz.sha256")
-          expected_digest=$(awk -F'`' '/^- Corresponding-source archive SHA-256:/ {print $2; exit}' THIRD_PARTY.md)
-          actual_digest=$(awk '{print $1}' "release-artifacts/librespeed-cli-${CLI_VERSION}-source.tar.gz.sha256")
+          expected_digest=$(awk -F'`' '/^- Uncompressed source archive SHA-256:/ {print $2; exit}' THIRD_PARTY.md)
+          actual_digest=$(gzip -dc "$archive" | sha256sum | awk '{print $1}')
           printf '%s\n' "$expected_digest" | grep -Eq '^[0-9a-f]{64}$'
           if [ "$actual_digest" != "$expected_digest" ]; then
             printf 'Source archive checksum mismatch for %s at %s\n' \
