@@ -282,13 +282,13 @@ for panel_id in (5, 9, 12, 13):
         raise SystemExit(f"Dashboard panel {panel_id} must give each series its own color")
 if panels[5].get("fieldConfig", {}).get("defaults", {}).get("custom", {}).get("gradientMode") != "opacity":
     raise SystemExit("Throughput history must use opacity gradient mode so each line keeps its color")
-readme = re.sub(r"\s+", " ", (root / "README.md").read_text().lower())
+dashboard_doc = re.sub(r"\s+", " ", (root / "docs/dashboard.md").read_text().lower())
 for phrase in ("estimates", "range-edge extrapolation", "rounding", "successful tests only", "counter rollout", "two samples", "first scrape"):
-    if phrase not in readme:
-        raise SystemExit(f"README dashboard description must explain {phrase}")
+    if phrase not in dashboard_doc:
+        raise SystemExit(f"docs/dashboard.md must explain {phrase}")
 for phrase in ("selected-window estimates", "latest-test", "sampled gauge history", "not a window total", "last success age", "attempt age"):
-    if phrase not in readme:
-        raise SystemExit(f"README must distinguish window estimates from latest-test history: {phrase}")
+    if phrase not in dashboard_doc:
+        raise SystemExit(f"docs/dashboard.md must distinguish window estimates from latest-test history: {phrase}")
 queries = [
     target.get("expr", "")
     for panel in dashboard.get("panels", [])
