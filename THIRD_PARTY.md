@@ -14,8 +14,8 @@ generated module notice set.
 ## LibreSpeed CLI
 
 - Project: <https://github.com/librespeed/speedtest-cli>
-- Release: `v1.0.15`
-- Source commit: `8aefd77bd4bde428cd86d3622102f0ac0443d96e`
+- Release: `v1.0.16`
+- Source commit: `04206c048740d7163226a8a0c58ed9ac0374e877`
 - License: GNU Lesser General Public License, version 3.0, incorporating
   GNU General Public License, version 3.0 terms; see
   `LICENSES/librespeed-cli-LGPL-3.0.txt` and `LICENSES/GPL-3.0.txt`.
